@@ -1,0 +1,240 @@
+# Template created by https://github.com/XAOSTECH/dev-control
+# See templates folder documentation for details.
+
+name: Validate PR for Automerge
+
+# UNPRIVILEGED workflow - runs in untrusted PR context
+# This workflow validates PR author/labels WITHOUT checkout or secrets
+# Follows GitHub Security Lab recommendation for pull_request_target security
+
+on:
+  pull_request:
+    types: [opened, reopened, labeled, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pull_number:
+        description: 'Open pull request number to revalidate'
+        required: true
+        type: string
+
+concurrency:
+  group: validate-pr-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pull_number || 'manual' }}
+  cancel-in-progress: true
+
+permissions:
+  pull-requests: read
+  contents: read
+  checks: read
+  actions: read
+
+jobs:
+  validate:
+    name: Validate PR eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      should_merge: ${{ steps.check.outputs.should_merge }}
+    
+    steps:
+      - name: Validate PR author and labels
+        id: check
+        uses: actions/github-script@v9
+        env:
+          PULL_NUMBER: ${{ github.event.inputs.pull_number || '' }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let prNumber = context.payload.pull_request ? context.payload.pull_request.number : parseInt(process.env.PULL_NUMBER || '', 10);
+            if (!Number.isInteger(prNumber)) {
+              core.setFailed('A numeric pull_number is required for workflow_dispatch revalidation');
+              return;
+            }
+            let pr = context.payload.pull_request || null;
+            if (!pr) {
+              const response = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              pr = response.data;
+            }
+            const author = pr.user.login;
+            const labels = pr.labels.map(l => l.name);
+            const headRef = pr.head.ref || '';
+            const headSha = pr.head.sha || '';
+            const baseRef = pr.base.ref || '';
+            const headLabel = pr.head.label || '';
+            const title = pr.title || '';
+            const authorAssociation = pr.author_association || '';
+            const isDraft = pr.draft === true;
+            
+            // Validation logic (same as automerge guard)
+            const isBotAuthor = (login) => {
+              const knownBotAuthors = new Set([
+                'xaostech[bot]',
+                'xaos-tech',
+                'xaostech-security[bot]',
+                'copilot-swe-agent[bot]',
+                'github-agentic-autofix[bot]',
+                'github-actions[bot]',
+                'github-pages[bot]',
+                'github-pages-deploy-action[bot]',
+                'cloudflare-workers-and-pages[bot]',
+              ]);
+              return knownBotAuthors.has(login);
+            };
+            const isCopilotAutofix = !isDraft &&
+              /^copilot\//i.test(headRef) &&
+              /^(?:OWNER|MEMBER|COLLABORATOR)$/i.test(authorAssociation);
+            const isDependabot = author === 'dependabot[bot]';
+            const isRepoOwner = author === owner;
+            const isCloudflare = author === 'cloudflare-workers-and-pages[bot]';
+            const isPages = author === 'github-pages[bot]' || author === 'github-pages-deploy-action[bot]';
+            const isGitHubActions = author === 'github-actions[bot]';
+            const hasAutomergeLabel = labels.includes('automerge');
+            const isTrustedAuthor =
+              isDependabot || isRepoOwner || isCloudflare || isPages || isGitHubActions;
+            
+            let shouldMerge = false;
+            let reason = '';
+            
+            if (isDraft) {
+              reason = `draft PR ignored: ${author}`;
+            } else if (isBotAuthor(author)) {
+              shouldMerge = true;
+              reason = `xaos bot author: ${author}`;
+            } else if (isCopilotAutofix) {
+              shouldMerge = true;
+              reason = `Copilot autofix PR: ${headRef} (${authorAssociation})`;
+            } else if (hasAutomergeLabel && isTrustedAuthor) {
+              shouldMerge = true;
+              reason = `automerge label + trusted author: ${author}`;
+            } else {
+              reason = `requires xaos bot OR (automerge label + trusted author) - hasLabel=${hasAutomergeLabel}, isTrusted=${isTrustedAuthor}, author=${author}`;
+            }
+            
+            core.setOutput('should_merge', String(shouldMerge));
+            core.setOutput('pr_number', String(prNumber));
+            core.setOutput('reason', reason);
+            core.setOutput('head_sha', headSha);
+            core.setOutput('base_ref', baseRef);
+            core.setOutput('head_label', headLabel);
+            core.setOutput('title', title);
+            
+            if (shouldMerge) {
+              core.info(`✅ PR #${prNumber} validated: ${reason}`);
+            } else {
+              core.info(`❌ PR #${prNumber} rejected: ${reason}`);
+            }
+
+      - name: Wait for required CI checks
+        if: steps.check.outputs.should_merge == 'true'
+        uses: actions/github-script@v9
+        env:
+          HEAD_SHA: ${{ steps.check.outputs.head_sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sha = process.env.HEAD_SHA || context.payload.pull_request?.head?.sha || '';
+            if (!sha) {
+              core.setFailed('Pull request head SHA is unavailable');
+              return;
+            }
+            const timeoutMs = 15 * 60 * 1000;
+            const pollMs = 30 * 1000;
+
+            // Grace period: let sibling workflows register their check runs
+            await new Promise(r => setTimeout(r, 30_000));
+
+            // Identify this run's check suite to exclude our own check runs
+            const { data: runData } = await github.rest.actions.getWorkflowRun({
+              owner, repo, run_id: parseInt(process.env.GITHUB_RUN_ID),
+            });
+            // Collect all suite IDs for every run of this workflow on this SHA
+            // so concurrent runs (opened + labeled firing together) don't deadlock
+            const { data: sameWfRuns } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: runData.workflow_id, head_sha: sha, per_page: 50,
+            });
+            const selfSuiteIds = new Set(sameWfRuns.workflow_runs.map(r => r.check_suite_id));
+            const nonBlockingAppSlugs = new Set(['cloudflare-workers-and-pages']);
+            const nonBlockingAppOwners = new Set(['cloudflare']);
+            const isNonBlockingCheck = (run) => {
+              const appSlug = (run.app?.slug || '').toLowerCase();
+              const appOwner = (run.app?.owner?.login || '').toLowerCase();
+              const suiteSlug = (run.check_suite?.app?.slug || '').toLowerCase();
+              const suiteOwner = (run.check_suite?.app?.owner?.login || '').toLowerCase();
+              const appMatches = nonBlockingAppSlugs.has(appSlug) && nonBlockingAppOwners.has(appOwner);
+              const suiteMatches = nonBlockingAppSlugs.has(suiteSlug) && nonBlockingAppOwners.has(suiteOwner);
+              return appMatches || suiteMatches;
+            };
+
+            const deadline = Date.now() + timeoutMs;
+
+            while (true) {
+              const { data } = await github.rest.checks.listForRef({
+                owner, repo, ref: sha, per_page: 100,
+              });
+
+              // Exclude check runs from any run of this workflow on this SHA
+              const others = data.check_runs.filter(r => !selfSuiteIds.has(r.check_suite?.id));
+              const relevant = others.filter(r => !isNonBlockingCheck(r));
+              const ignored = others.filter(r => isNonBlockingCheck(r));
+
+              if (ignored.length > 0) {
+                core.info(`Ignoring non-blocking check(s): ${ignored.map(r => r.name).join(', ')}`);
+              }
+
+              if (relevant.length === 0) {
+                core.info('No other check runs found — proceeding');
+                break;
+              }
+
+              const isCheckFinished = (run) =>
+                run.status === 'completed' ||
+                !!run.conclusion ||
+                !!run.completed_at;
+
+              const failed = relevant.filter(r =>
+                isCheckFinished(r) &&
+                r.conclusion != null &&
+                !['success', 'neutral', 'skipped'].includes(r.conclusion)
+              );
+              if (failed.length > 0) {
+                const names = failed.map(r => `${r.name}: ${r.conclusion}`).join(', ');
+                throw new Error(`Required checks did not pass: ${names}`);
+              }
+
+              const pending = relevant.filter(r => !isCheckFinished(r));
+              if (pending.length === 0) {
+                core.info(`All ${relevant.length} required check(s) passed ✓`);
+                break;
+              }
+
+              if (Date.now() + pollMs > deadline) {
+                throw new Error(`Timed out waiting for: ${pending.map(r => r.name).join(', ')}`);
+              }
+
+              core.info(`${pending.length} check(s) pending — polling in 30s`);
+              await new Promise(r => setTimeout(r, pollMs));
+            }
+
+      - name: Save validation result
+        if: steps.check.outputs.should_merge == 'true'
+        env:
+          PR_NUMBER: ${{ steps.check.outputs.pr_number }}
+          REASON: ${{ steps.check.outputs.reason }}
+          HEAD_SHA: ${{ steps.check.outputs.head_sha }}
+          BASE_REF: ${{ steps.check.outputs.base_ref }}
+          HEAD_LABEL: ${{ steps.check.outputs.head_label }}
+          TITLE: ${{ steps.check.outputs.title }}
+        run: |
+          mkdir -p ./pr-validation
+          echo "$PR_NUMBER" > ./pr-validation/NUMBER
+          echo "$REASON" > ./pr-validation/REASON
+          echo "$HEAD_SHA" > ./pr-validation/HEAD_SHA
+          echo "$BASE_REF" > ./pr-validation/BASE_REF
+          echo "$HEAD_LABEL" > ./pr-validation/HEAD_LABEL
+          echo "$TITLE" > ./pr-validation/TITLE
+
+      - name: Upload validation artifact
+        if: steps.check.outputs.should_merge == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-validation-${{ steps.check.outputs.pr_number }}
+          path: pr-validation/
+          retention-days: 1
