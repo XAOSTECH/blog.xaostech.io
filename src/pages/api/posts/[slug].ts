@@ -32,7 +32,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
   const user = locals.user;
   const { slug } = params;
 
-  if (!user || (user.role !== 'owner' && user.role !== 'admin')) {
+  if (!user) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -43,7 +43,32 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
   const cookies = request.headers.get('Cookie') || '';
 
   return proxyToAPI(`/blog/posts/${slug}`, {
-    method: 'PUT',
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cookie': cookies,
+      'X-User-Id': user.id,
+    },
+    body,
+  });
+};
+
+export const PATCH: APIRoute = async ({ params, request, locals }) => {
+  const user = locals.user;
+  const { slug } = params;
+
+  if (!user) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const body = await request.text();
+  const cookies = request.headers.get('Cookie') || '';
+
+  return proxyToAPI(`/blog/posts/${slug}`, {
+    method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
       'Cookie': cookies,
@@ -57,8 +82,8 @@ export const DELETE: APIRoute = async ({ params, request, locals }) => {
   const user = locals.user;
   const { slug } = params;
 
-  if (!user || user.role !== 'owner') {
-    return new Response(JSON.stringify({ error: 'Owner access required' }), {
+  if (!user) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
     });

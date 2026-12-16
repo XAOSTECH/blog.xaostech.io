@@ -7,6 +7,7 @@ export default defineConfig({
     compatibilityFlags: ['nodejs_compat', 'disable_nodejs_process_v2'],
     env: {
       SESSIONS_KV: bindings.kv({ id: process.env.KV_SESSIONS_ID }),
+      API: bindings.worker({ worker: 'xaostech-api' }),
     },
   },
 });

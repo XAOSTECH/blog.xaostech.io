@@ -7,8 +7,9 @@ export interface Props {
     excerpt?: string;
     featured_image_url?: string;
     published_at?: number;
-    author_name?: string;
+    author_username?: string;
     author_avatar?: string;
+    author_name?: string;
   };
 }
 
@@ -39,7 +40,7 @@ const formatDate = (timestamp?: number) => {
             alt={post.author_name || 'Author'} 
             class="author-avatar"
           />
-          <span>{post.author_name || 'Author'}</span>
+          <span>{post.author_username || post.author_name || 'Author'}</span>
         </div>
         <time>{formatDate(post.published_at)}</time>
       </div>

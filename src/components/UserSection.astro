@@ -30,7 +30,9 @@ const getRoleBadge = (role: string) => {
     />
     <div class="user-info">
       <span class="user-name">
-        {user.username || 'User'}
+        {user.username ? (
+          <a href={`/u/${encodeURIComponent(user.username)}`}>{user.username}</a>
+        ) : 'User'}
         <span class={`badge ${getRoleBadge(user.role || 'user')}`}>
           {(user.role || 'user').toUpperCase()}
         </span>

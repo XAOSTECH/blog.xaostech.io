@@ -16,6 +16,7 @@ let success = '';
 if (Astro.request.method === 'POST') {
   const formData = await Astro.request.formData();
   const title = formData.get('title')?.toString().trim();
+  const slug = formData.get('slug')?.toString().trim() || undefined;
   const content = formData.get('content')?.toString().trim();
   const excerpt = formData.get('excerpt')?.toString().trim() || '';
   const featured_image_url = formData.get('featured_image_url')?.toString().trim() || null;
@@ -26,13 +27,13 @@ if (Astro.request.method === 'POST') {
   } else {
     try {
       // Create post via API proxy
-      const response = await fetch(new URL('/api/blog/posts', Astro.url.origin), {
+      const response = await fetch(new URL('/api/posts', Astro.url.origin), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Cookie': Astro.request.headers.get('Cookie') || ''
         },
-        body: JSON.stringify({ title, content, excerpt, featured_image_url, status })
+        body: JSON.stringify({ title, content, slug, excerpt, featured_image_url, status })
       });
       
       if (response.ok) {
@@ -64,6 +65,11 @@ if (Astro.request.method === 'POST') {
       <div class="form-group">
         <label for="title">Title *</label>
         <input type="text" id="title" name="title" required placeholder="Enter post title..." />
+      </div>
+
+      <div class="form-group">
+        <label for="slug">Slug</label>
+        <input type="text" id="slug" name="slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="optional-custom-slug" />
       </div>
       
       <div class="form-group">

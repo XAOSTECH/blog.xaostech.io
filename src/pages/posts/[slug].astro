@@ -52,7 +52,12 @@ const publishDate = post.published_at
   : '';
 
 // Check if user can edit
-const canEdit = user && (user.role === 'owner' || user.role === 'admin' || user.id === post.author_id);
+const canEdit = user && (
+  user.role === 'owner'
+  || user.role === 'admin'
+  || user.id === post.author_id
+  || (post.collaborators || []).some((collaborator: any) => collaborator.id === user.id)
+);
 
 // Render markdown content
 const contentHtml = marked.parse(post.content || '');
@@ -71,7 +76,11 @@ const contentHtml = marked.parse(post.content || '');
             alt={post.author_name || 'Author'} 
             class="author-avatar"
           />
-          <span>{post.author_name || 'Author'}</span>
+          {post.author_username ? (
+            <a href={`/u/${encodeURIComponent(post.author_username)}`}>{post.author_username}</a>
+          ) : (
+            <span>{post.author_name || 'Author'}</span>
+          )}
         </div>
         <time>{publishDate}</time>
       </div>
@@ -84,7 +93,7 @@ const contentHtml = marked.parse(post.content || '');
     <article class="content" set:html={contentHtml} />
     
     {canEdit && (
-      <a href={`/posts/${post.id}/edit`} class="edit-btn">✏️ Edit Post</a>
+      <a href={`/posts/${post.slug}/edit`} class="edit-btn">✏️ Edit Post</a>
     )}
     
     <section class="comments-section">
