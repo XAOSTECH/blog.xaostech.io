@@ -44,8 +44,14 @@ const formatDate = (timestamp?: number) => {
     <header class="author-header">
       <img src={user.avatar_url || '/favicon.png'} alt={user.username} />
       <div>
-        <h1>{user.username}</h1>
+        <h1>{user.display_name || user.username}</h1>
+        {user.display_name && user.display_name !== user.username && <p class="handle">@{user.username}</p>}
         <p>Blog author</p>
+        {user.bio && <p class="bio">{user.bio}</p>}
+        {user.occupation && <p class="occupation">{user.occupation}</p>}
+        {user.location && <p class="location">📍 {user.location}</p>}
+        {user.website && <a class="website" href={user.website} target="_blank" rel="noopener noreferrer">{user.website}</a>}
+        {user.email && <p class="email">✉️ {user.email}</p>}
       </div>
     </header>
 
@@ -93,6 +99,19 @@ const formatDate = (timestamp?: number) => {
 
   .author-header p {
     color: #888;
+  }
+
+  .author-header .handle,
+  .author-header .occupation,
+  .author-header .location,
+  .author-header .email,
+  .author-header .bio {
+    margin-top: 0.15rem;
+  }
+
+  .website {
+    display: inline-block;
+    margin-top: 0.25rem;
   }
 
   .posts {

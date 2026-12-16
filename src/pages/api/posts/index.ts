@@ -29,16 +29,6 @@ export const GET: APIRoute = async ({ url }) => {
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  const user = locals.user;
-
-  // Auth check
-  if (!user || (user.role !== 'owner' && user.role !== 'admin')) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
   const body = await request.text();
 
   // Get session token to forward auth
